@@ -16,6 +16,7 @@ import { MentesJelzo } from '../components/MentesJelzo'
 import { LemezJelzo } from '../components/LemezJelzo'
 import { Modal } from '../components/Modal'
 import { MovementForm } from '../components/MovementForm'
+import { Ketlepcsos } from '../pages/auth/Ketlepcsos'
 import { keretModBeallitas, sajatUtvonal, ut } from './futas'
 import { CSOPORTOK, aktivCsoport, csoportPontjai, keszletMenu } from './menu'
 import { Link } from './router'
@@ -65,6 +66,8 @@ function KeretKeszlet() {
   }, [k.ceg.id, portalCegBeallitas])
 
   if (!hydrated || loading || cegValtasFolyamatban) return <Uzenet>A Készletkezelő megnyitása…</Uzenet>
+  // F42: a beállító kódot a keretben is itt kérjük (beváltás után az adatok újratöltődnek).
+  if (mfa === 'kell-beallito-kod') return <Ketlepcsos beallitas={false} csakKod beagyazott onKesz={reloadData} />
   if (mfa && mfa !== 'ok') return <Uzenet>A Készletkezelőhöz kétlépcsős belépés szükséges. Lépjen be újra a portálon.</Uzenet>
   if (dataLoadError) {
     return (

@@ -2,7 +2,7 @@
 // alkalommal a beállítás (QR-kód). Amíg ez nincs meg, a program semmilyen adatot nem tölt be.
 import { useEffect, useState } from 'react'
 import { AuthLayout } from '../../components/AuthLayout'
-import { Button, Field, Input } from '../../components/ui'
+import { Button, Card, Field, Input } from '../../components/ui'
 import { useAuth } from '../../hooks/useAuth'
 import { supabase } from '../../lib/supabase'
 import { PROBA_UZENET, beallitoKodProbal, beallitoKodSzukseges, kodFormazas } from '../../lib/beallitoKod'
@@ -17,7 +17,19 @@ function hibaSzoveg(uzenet: string): string {
  * csakKod (F42): a kétlépcsős belépés megvan, de a fő irodától kapott beállító kód még nincs beváltva. Beállításkor
  * (beallitas) ha a felhasználónak kód kell, a QR-kód előtt ezt kérjük, és a beállítás után váltjuk be.
  */
-export function Ketlepcsos({ beallitas, csakKod = false }: { beallitas: boolean; csakKod?: boolean }) {
+export function Ketlepcsos({
+  beallitas,
+  csakKod = false,
+  beagyazott = false,
+  onKesz,
+}: {
+  beallitas: boolean
+  csakKod?: boolean
+  /** A keretben: a modul tartalmi részében, nem teljes oldalas belépőképként; kijelentkezés a portálon. */
+  beagyazott?: boolean
+  /** A beváltás után (a keretben az adatok újratöltése; alapból a munkamenet újraellenőrzése). */
+  onKesz?: () => Promise<void>
+}) {
   const { signOut, mfaUjraellenorzes } = useAuth()
   const [kod, setKod] = useState('')
   const [hiba, setHiba] = useState<string | null>(null)
@@ -40,7 +52,7 @@ export function Ketlepcsos({ beallitas, csakKod = false }: { beallitas: boolean;
     try {
       const r = await beallitoKodProbal(beallitoKod, csakKod)
       if (r === 'ok' || r === 'nem-kell') {
-        if (csakKod) await mfaUjraellenorzes()
+        if (csakKod) await (onKesz ?? mfaUjraellenorzes)()
         else setKodRendben(true)
       } else setHiba(PROBA_UZENET[r])
     } catch (err) {
@@ -51,9 +63,10 @@ export function Ketlepcsos({ beallitas, csakKod = false }: { beallitas: boolean;
   }
 
   useEffect(() => {
-    if (beallitas || !supabase) return
+    // Csak a kódnál nincs rá szükség (a keretben a kliens el sem éri az MFA-felületet).
+    if (beallitas || csakKod || !supabase) return
     void supabase.auth.mfa.listFactors().then(({ data }) => setFactorId(data?.totp.find((f) => f.status === 'verified')?.id ?? null))
-  }, [beallitas])
+  }, [beallitas, csakKod])
 
   async function qrKeres() {
     if (!supabase) return
@@ -116,8 +129,9 @@ export function Ketlepcsos({ beallitas, csakKod = false }: { beallitas: boolean;
 
   const kodLepes = csakKod || (beallitas && kodKell === true && !kodRendben)
 
-  return (
-    <AuthLayout title={csakKod ? 'Beállító kód' : beallitas ? 'Kétlépcsős azonosítás beállítása' : 'Kétlépcsős azonosítás'}>
+  const cim = csakKod ? 'Beállító kód' : beallitas ? 'Kétlépcsős azonosítás beállítása' : 'Kétlépcsős azonosítás'
+  const tartalom = (
+    <>
       {beallitas && (
         <p className="mb-3 text-sm text-[var(--color-text-muted)]">
           A belépéshez a jelszó mellett egy telefonos hitelesítő alkalmazás (pl. Google Authenticator, Microsoft Authenticator) kódja is kell. Ez
@@ -158,11 +172,24 @@ export function Ketlepcsos({ beallitas, csakKod = false }: { beallitas: boolean;
           Elveszett a telefonja? Szóljon az üzemeltetőnek: ő törölheti a régi beállítást, és belépéskor újra beállíthatja.
         </p>
       )}
-      <div className="mt-4 text-center text-sm">
-        <button type="button" onClick={() => void signOut()} className="text-[var(--color-primary)] hover:underline">
-          Kijelentkezés
-        </button>
-      </div>
-    </AuthLayout>
+      {!beagyazott && (
+        <div className="mt-4 text-center text-sm">
+          <button type="button" onClick={() => void signOut()} className="text-[var(--color-primary)] hover:underline">
+            Kijelentkezés
+          </button>
+        </div>
+      )}
+    </>
+  )
+
+  return beagyazott ? (
+    <div className="mx-auto w-full max-w-sm py-8">
+      <Card>
+        <h1 className="mb-3 text-lg font-semibold text-[var(--color-text)]">{cim}</h1>
+        {tartalom}
+      </Card>
+    </div>
+  ) : (
+    <AuthLayout title={cim}>{tartalom}</AuthLayout>
   )
 }

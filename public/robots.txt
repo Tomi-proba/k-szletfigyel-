@@ -1,0 +1,3 @@
+# A Készletkezelő belső program: a keresők ne listázzák (a felhasználó kérése).
+User-agent: *
+Disallow: /

@@ -11,7 +11,8 @@ export const TETLENSEG_MAX_PERC = 12 * 60
 /** A munkamenet abszolút felső határa, tétlenségtől függetlenül. */
 export const MUNKAMENET_MAX_MS = 12 * 60 * 60 * 1000
 
-export type MfaAllapot = 'ok' | 'kell-kod' | 'kell-beallitas'
+/** kell-beallito-kod (F42): kétlépcsős belépés megvan, de a fő irodától kapott beállító kódot még nem váltotta be. */
+export type MfaAllapot = 'ok' | 'kell-kod' | 'kell-beallitas' | 'kell-beallito-kod'
 
 /** A Supabase getAuthenticatorAssuranceLevel() eredményéből: mi kell még a teljes belépéshez. */
 export function mfaAllapot(aal: { currentLevel: string | null; nextLevel: string | null }): MfaAllapot {

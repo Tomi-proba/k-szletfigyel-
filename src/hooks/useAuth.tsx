@@ -12,6 +12,7 @@ import { fetchBusinessData } from '../lib/remoteSync'
 import { mentesiSor } from '../lib/mentes'
 import { allapotUzenet } from '../lib/mentesiSor'
 import { hydrateFromRemote, resetToLocalMode, useStore } from '../store/useStore'
+import { beallitoKodSzukseges } from '../lib/beallitoKod'
 import { belepesIdeje, belepesIdejeMentes, kozosBelepes, kozosBelepesTorles, mfaAllapot, type MfaAllapot } from '../lib/kozosBelepes'
 import { PORTAL_URL } from '../lib/arak'
 
@@ -180,6 +181,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ? { currentLevel: tokenTartalom((await keretTok()) ?? '')?.aal ?? null, nextLevel: 'aal2' }
       : (await supabase.auth.mfa.getAuthenticatorAssuranceLevel()).data
     const allapot = mfaAllapot({ currentLevel: aal?.currentLevel ?? null, nextLevel: aal?.nextLevel ?? null })
+    // F42: a kétlépcsős belépés megvan, de a beállító kódot még nem váltotta be (pl. a jelszó birtokában más állította be
+    // a saját telefonjára): az adatbázis így sem ad adatot; a program a kódot kéri.
+    if (allapot === 'ok' && (await beallitoKodSzukseges())) {
+      setMfa('kell-beallito-kod')
+      return
+    }
     setMfa(allapot)
     if (allapot !== 'ok') return
     if (belepesIdeje() === null) belepesIdejeMentes(Date.now())

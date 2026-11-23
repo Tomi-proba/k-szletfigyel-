@@ -69,6 +69,8 @@ export async function ujCsapattag(
     `${id}@teszt.example`,
     { invite_token: rows[0].token, name: role },
   ])
+  // F42: a teszt-csapattag már beállította a kétlépcsős azonosítását (a beállító kódot beváltotta).
+  await pool.query('update public.ketlepcsos_beallito_kod set jovahagyva = now() where user_id = $1', [id])
   return { id, companyId: ceg.companyId, locationId: role === 'raktaros' ? ceg.locationId : null }
 }
 

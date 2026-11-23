@@ -77,6 +77,7 @@ function ConfiguredAuthGate({
 
   // A kétlépcsős azonosítás kötelező: a kód (vagy első alkalommal a beállítás) nélkül semmi nem érhető el.
   if (mfa === 'kell-kod' || mfa === 'kell-beallitas') return <Ketlepcsos beallitas={mfa === 'kell-beallitas'} />
+  if (mfa === 'kell-beallito-kod') return <Ketlepcsos beallitas={false} csakKod />
 
   if (dataLoadError) {
     return (

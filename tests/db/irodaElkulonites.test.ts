@@ -56,7 +56,11 @@ beforeAll(async () => {
     [u2, 'Második ügyfél terméke'],
   ] as const)
     await pool.query('insert into public.products (company_id, location_id, name, category, unit) values ($1, $2, $3, $4, $5)', [u.companyId, u.locationId, nev, 'Teszt', 'db'])
-  for (const f of [munkatars, ugyfelEmbere]) await pool.query('insert into auth.users (id, email, raw_user_meta_data) values ($1, $2, $3)', [f.id, f.email, { name: 'Teszt' }])
+  for (const f of [munkatars, ugyfelEmbere]) {
+    await pool.query('insert into auth.users (id, email, raw_user_meta_data) values ($1, $2, $3)', [f.id, f.email, { name: 'Teszt' }])
+    // A portálon már beállították a kétlépcsős azonosítást (F42: így nem kell nekik beállító kód).
+    await pool.query("insert into auth.mfa_factors (user_id, status) values ($1, 'verified')", [f.id])
+  }
 })
 afterAll(async () => {
   await pool?.end()

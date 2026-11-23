@@ -86,6 +86,7 @@ alter table public.biztonsagi_beallitas enable row level security;
 revoke all on public.biztonsagi_beallitas from anon, authenticated;
 
 -- Igaz, ha a kérés megfelel a kétlépcsős szabálynak: a szabály ki van kapcsolva, vagy a munkamenet aal2.
+-- (F42: a fájl végén bővül a beállító kód feltételével.)
 create or replace function public.ketlepcsos_rendben()
 returns boolean
 language sql
@@ -2660,3 +2661,133 @@ $$;
 -- birtokában a felületet megkerülve se legyen olvasható a cégadat). Ismételten futtatható.
 update public.biztonsagi_beallitas set ketlepcsos_kotelezo = true, bekapcsolva_ekkor = coalesce(bekapcsolva_ekkor, now()) where id and not ketlepcsos_kotelezo;
 -- F38 vége
+
+-- F42: egyszer használható beállító kód a kétlépcsős azonosításhoz (2026-11-23, a felhasználó döntése: „ami
+-- biztonságosabbá teszi”). Akit más vett fel egy meglévő céghez (meghívó, fő iroda, portál), és még nincs beállított
+-- kétlépcsős azonosítása, annak a beállításhoz a fő irodától kapott, 24 óráig érvényes, egyszer használható kód is kell.
+-- Az adatbázis a valódi határ: kód beváltása nélkül a kétlépcsős belépés (aal2) sem ad hozzá cégadatot, így a jelszó
+-- megszerzője a saját telefonjára sem tudja használhatóan beállítani. A cég első tagja (aki maga regisztrált) kivétel.
+-- Ismételten futtatható.
+create table if not exists public.ketlepcsos_beallito_kod (
+  user_id     uuid primary key references auth.users (id) on delete cascade,
+  kell        boolean not null default true,
+  jovahagyva  timestamptz,
+  kod_hash    text,
+  kod_lejar   timestamptz,
+  kiadta      uuid,
+  hibas       integer not null default 0,
+  updated_at  timestamptz not null default now()
+);
+alter table public.ketlepcsos_beallito_kod enable row level security;
+revoke all on table public.ketlepcsos_beallito_kod from public, anon, authenticated;
+
+-- A szabály: kétlépcsős belépés (aal2), és ha a felhasználónak beállító kód kell, azt be is váltotta.
+create or replace function public.ketlepcsos_rendben()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select not coalesce((select ketlepcsos_kotelezo from public.biztonsagi_beallitas where id), false)
+      or (coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2'
+          and not exists (select 1 from public.ketlepcsos_beallito_kod k where k.user_id = auth.uid() and k.kell and k.jovahagyva is null));
+$$;
+
+-- Új tag egy már meglévő tagokkal rendelkező céghez: ha még nincs beállított kétlépcsős azonosítása, kód kell neki.
+create or replace function public.beallito_kod_jeloles()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from public.company_members m where m.company_id = new.company_id and m.user_id <> new.user_id)
+     and not exists (select 1 from auth.mfa_factors f where f.user_id = new.user_id and f.status = 'verified') then
+    insert into public.ketlepcsos_beallito_kod (user_id) values (new.user_id)
+    on conflict (user_id) do update set kell = true, updated_at = now() where public.ketlepcsos_beallito_kod.jovahagyva is null;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.beallito_kod_jeloles() from public, anon, authenticated;
+drop trigger if exists company_members_beallito_kod on public.company_members;
+create trigger company_members_beallito_kod after insert on public.company_members
+  for each row execute function public.beallito_kod_jeloles();
+
+-- Kell-e a bejelentkezett felhasználónak beállító kód (a felület ehhez igazítja a lépéseket).
+create or replace function public.beallito_kod_szukseges()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.ketlepcsos_beallito_kod k where k.user_id = auth.uid() and k.kell and k.jovahagyva is null);
+$$;
+
+-- A fő iroda kódot ad egy tagjának (a régi kód érvénytelen lesz). A kód csak itt, egyszer látszik; az adatbázisban a
+-- lenyomata van.
+create or replace function public.beallito_kod_keszites(p_user uuid)
+returns text language plpgsql volatile security definer set search_path = public, extensions as $$
+declare
+  v_kod text;
+begin
+  if auth.uid() is null or not public.ketlepcsos_rendben() or public.my_role() is distinct from 'fo_iroda' then
+    raise exception using errcode = '42501', message = 'Beállító kódot csak a fő iroda adhat.';
+  end if;
+  if p_user = auth.uid() or not exists (select 1 from public.company_members m where m.company_id = public.my_company_id() and m.user_id = p_user) then
+    raise exception using errcode = '42501', message = 'Ez a felhasználó nem a cég munkatársa.';
+  end if;
+  v_kod := lpad(((('x' || encode(gen_random_bytes(4), 'hex'))::bit(32)::bigint) % 100000000)::text, 8, '0');
+  insert into public.ketlepcsos_beallito_kod (user_id, kell, kod_hash, kod_lejar, kiadta, hibas)
+  values (p_user, true, encode(digest(v_kod, 'sha256'), 'hex'), now() + interval '24 hours', auth.uid(), 0)
+  on conflict (user_id) do update set kell = true, kod_hash = excluded.kod_hash, kod_lejar = excluded.kod_lejar,
+    kiadta = excluded.kiadta, hibas = 0, updated_at = now();
+  return substr(v_kod, 1, 4) || '-' || substr(v_kod, 5, 4);
+end;
+$$;
+
+-- A kód ellenőrzése (a beállítás előtt, jelszavas belépéssel is hívható) és beváltása (a beállítás után, aal2-vel).
+-- Öt hibás próbálkozás után a kód érvénytelen: újat kell kérni.
+create or replace function public.beallito_kod_probal(p_kod text, p_bevalt boolean)
+returns text language plpgsql volatile security definer set search_path = public, extensions as $$
+declare
+  r public.ketlepcsos_beallito_kod;
+  v_kod text := regexp_replace(coalesce(p_kod, ''), '\D', '', 'g');
+begin
+  if auth.uid() is null then return 'nincs'; end if;
+  select * into r from public.ketlepcsos_beallito_kod where user_id = auth.uid() and kell and jovahagyva is null for update;
+  if not found then return 'nem-kell'; end if;
+  if r.kod_hash is null then return 'nincs'; end if;
+  if r.hibas >= 5 then return 'zarolva'; end if;
+  if r.kod_lejar < now() then return 'lejart'; end if;
+  if encode(digest(v_kod, 'sha256'), 'hex') <> r.kod_hash then
+    update public.ketlepcsos_beallito_kod set hibas = hibas + 1, updated_at = now() where user_id = auth.uid();
+    return case when r.hibas + 1 >= 5 then 'zarolva' else 'hibas' end;
+  end if;
+  if p_bevalt then
+    if coalesce(auth.jwt() ->> 'aal', 'aal1') <> 'aal2' then return 'nincs-ketlepcsos'; end if;
+    update public.ketlepcsos_beallito_kod set jovahagyva = now(), kod_hash = null, kod_lejar = null, updated_at = now() where user_id = auth.uid();
+  end if;
+  return 'ok';
+end;
+$$;
+
+-- A fő iroda (és a tulajdonos) látja, kinek kell még kód, és kinek van érvényes, még be nem váltott kódja.
+create or replace function public.beallito_kod_allapot()
+returns table (user_id uuid, kell boolean, kod_lejar timestamptz)
+language sql stable security definer set search_path = public as $$
+  select m.user_id, (k.kell and k.jovahagyva is null), case when k.kod_hash is not null and k.hibas < 5 then k.kod_lejar end
+  from public.company_members m join public.ketlepcsos_beallito_kod k on k.user_id = m.user_id
+  where m.company_id = public.my_company_id() and public.my_role() in ('fo_iroda', 'tulajdonos') and public.ketlepcsos_rendben();
+$$;
+
+revoke all on function public.beallito_kod_szukseges() from public, anon;
+revoke all on function public.beallito_kod_keszites(uuid) from public, anon;
+revoke all on function public.beallito_kod_probal(text, boolean) from public, anon;
+revoke all on function public.beallito_kod_allapot() from public, anon;
+grant execute on function public.beallito_kod_szukseges() to authenticated;
+grant execute on function public.beallito_kod_keszites(uuid) to authenticated;
+grant execute on function public.beallito_kod_probal(text, boolean) to authenticated;
+grant execute on function public.beallito_kod_allapot() to authenticated;
+
+-- A meglévő telepítéseken: akit később vettek fel egy céghez, és még nincs beállított kétlépcsős azonosítása, annak is
+-- kód kell (a cég első tagja kivétel). A már jóváhagyottakat nem érinti.
+insert into public.ketlepcsos_beallito_kod (user_id)
+select distinct m.user_id from public.company_members m
+where not exists (select 1 from auth.mfa_factors f where f.user_id = m.user_id and f.status = 'verified')
+  and exists (select 1 from public.company_members o where o.company_id = m.company_id and o.user_id <> m.user_id and o.created_at < m.created_at)
+on conflict (user_id) do nothing;
+-- F42 vége

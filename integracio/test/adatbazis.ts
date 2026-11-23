@@ -48,6 +48,8 @@ export async function ujCsapattag(pool: pg.Pool, ceg: Ceg, role: "raktaros" | "i
   ]);
   const id = randomUUID();
   await pool.query("insert into auth.users (id, email, raw_user_meta_data) values ($1, $2, $3)", [id, `${id}@teszt.example`, { invite_token: rows[0].token, name: role }]);
+  // F42: a teszt-csapattag már beállította a kétlépcsős azonosítását (a beállító kódot beváltotta).
+  await pool.query("update public.ketlepcsos_beallito_kod set jovahagyva = now() where user_id = $1", [id]);
   return id;
 }
 

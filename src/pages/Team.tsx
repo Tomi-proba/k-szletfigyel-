@@ -6,6 +6,7 @@
 // bejelentkezést - a meghívottnak nem kell linkre kattintania vagy saját
 // magának regisztrálnia, csak be kell jelentkeznie a kapott adatokkal.
 import { useEffect, useMemo, useState } from 'react'
+import { BeallitoKodCella, useBeallitoKodAllapot } from '../components/BeallitoKodAdas'
 import { useAuth } from '../hooks/useAuth'
 import { supabase } from '../lib/supabase'
 import { keretben } from '../keret/futas'
@@ -115,6 +116,10 @@ export function Team() {
       )
     }
   }
+
+  // F42: kinek kell még beállító kód a kétlépcsős azonosításhoz (a fő iroda adhat kódot).
+  const kodLathato = effectiveRole === 'fo_iroda' || effectiveRole === 'tulajdonos'
+  const { allapot: kodAllapot, frissit: kodFrissit } = useBeallitoKodAllapot(company?.id, kodLathato)
 
   useEffect(() => {
     reload()
@@ -268,6 +273,7 @@ export function Team() {
                   <th className="py-2 font-medium">Email</th>
                   <th className="py-2 font-medium">Szerepkör</th>
                   <th className="py-2 font-medium">Telephely</th>
+                  {kodLathato && <th className="py-2 font-medium">Kétlépcsős beállítás</th>}
                 </tr>
               </thead>
               <tbody>
@@ -328,6 +334,17 @@ export function Team() {
                       {u.portalKezeli && <span className="ml-1 text-xs text-[var(--color-text-muted)]">(a portálon kezelik)</span>}
                     </td>
                     <td className="py-2">{u.assignedLocationName ?? '—'}</td>
+                    {kodLathato && (
+                      <td className="py-2">
+                        <BeallitoKodCella
+                          userId={u.id}
+                          nev={u.name ?? u.email}
+                          allapot={kodAllapot.get(u.id)}
+                          adhat={effectiveRole === 'fo_iroda'}
+                          onValtozas={() => void kodFrissit()}
+                        />
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

@@ -26,6 +26,8 @@ beforeAll(async () => {
   tagId = randomUUID()
   // A munkatárs a közös Supabase-ben regisztrált (a portálon), cég nélkül.
   await pool.query('insert into auth.users (id, email, raw_user_meta_data) values ($1, $2, $3)', [tagId, tagEmail, { name: 'Raktár Rita' }])
+  // A portálon már beállította a kétlépcsős azonosítását (F42: így nem kell neki beállító kód).
+  await pool.query("insert into auth.mfa_factors (user_id, status) values ($1, 'verified')", [tagId])
   await pool.query('insert into public.products (company_id, location_id, name, category, unit) values ($1, $2, $3, $4, $5)', [
     tulaj.companyId,
     tulaj.locationId,

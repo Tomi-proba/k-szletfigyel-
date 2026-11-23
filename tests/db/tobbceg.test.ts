@@ -49,6 +49,8 @@ beforeAll(async () => {
   cegY = (await lekerdez<{ id: string }>(iroda.id, cegX, "select public.ceg_letrehozasa('Y Bt.') as id"))[0]!.id
   telephelyY = (await pool.query('select id from public.locations where company_id = $1', [cegY])).rows[0].id
   idegen = await ujCeg(pool, 'Idegen Zrt.')
+  // Már beállította a kétlépcsős azonosítását (F42: a másik céghez csatlakozva így nem kell beállító kód).
+  await pool.query("insert into auth.mfa_factors (user_id, status) values ($1, 'verified')", [idegen.id])
   await ment(pool, iroda.id, randomUUID(), [termek(cegX, iroda.locationId!, 'X-termék')], cegX)
   await ment(pool, iroda.id, randomUUID(), [termek(cegY, telephelyY, 'Y-termék')], cegY)
   await ment(pool, idegen.id, randomUUID(), [termek(idegen.companyId, idegen.locationId!, 'Idegen termék')])

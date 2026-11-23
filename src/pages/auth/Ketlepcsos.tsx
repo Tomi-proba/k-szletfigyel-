@@ -5,6 +5,7 @@ import { AuthLayout } from '../../components/AuthLayout'
 import { Button, Field, Input } from '../../components/ui'
 import { useAuth } from '../../hooks/useAuth'
 import { supabase } from '../../lib/supabase'
+import { PROBA_UZENET, beallitoKodProbal, beallitoKodSzukseges, kodFormazas } from '../../lib/beallitoKod'
 
 function hibaSzoveg(uzenet: string): string {
   if (/invalid|expired/i.test(uzenet)) return 'A kód nem megfelelő vagy lejárt. Írja be a hitelesítő alkalmazásban éppen látható kódot.'
@@ -12,13 +13,42 @@ function hibaSzoveg(uzenet: string): string {
   return uzenet
 }
 
-export function Ketlepcsos({ beallitas }: { beallitas: boolean }) {
+/**
+ * csakKod (F42): a kétlépcsős belépés megvan, de a fő irodától kapott beállító kód még nincs beváltva. Beállításkor
+ * (beallitas) ha a felhasználónak kód kell, a QR-kód előtt ezt kérjük, és a beállítás után váltjuk be.
+ */
+export function Ketlepcsos({ beallitas, csakKod = false }: { beallitas: boolean; csakKod?: boolean }) {
   const { signOut, mfaUjraellenorzes } = useAuth()
   const [kod, setKod] = useState('')
   const [hiba, setHiba] = useState<string | null>(null)
   const [folyamatban, setFolyamatban] = useState(false)
   const [uj, setUj] = useState<{ factorId: string; qr: string; titok: string } | null>(null)
   const [factorId, setFactorId] = useState<string | null>(null)
+  const [beallitoKod, setBeallitoKod] = useState('')
+  const [kodKell, setKodKell] = useState<boolean | null>(beallitas ? null : false)
+  const [kodRendben, setKodRendben] = useState(false)
+
+  useEffect(() => {
+    if (!beallitas) return
+    void beallitoKodSzukseges().then(setKodKell)
+  }, [beallitas])
+
+  async function kodEllenoriz(e: React.FormEvent) {
+    e.preventDefault()
+    setHiba(null)
+    setFolyamatban(true)
+    try {
+      const r = await beallitoKodProbal(beallitoKod, csakKod)
+      if (r === 'ok' || r === 'nem-kell') {
+        if (csakKod) await mfaUjraellenorzes()
+        else setKodRendben(true)
+      } else setHiba(PROBA_UZENET[r])
+    } catch (err) {
+      setHiba((err as Error).message)
+    } finally {
+      setFolyamatban(false)
+    }
+  }
 
   useEffect(() => {
     if (beallitas || !supabase) return
@@ -57,6 +87,8 @@ export function Ketlepcsos({ beallitas }: { beallitas: boolean }) {
       setHiba(hibaSzoveg(error.message))
       return
     }
+    // F42: a beállítás után a kód beváltása (ha közben lejárt, a következő oldal újra kéri).
+    if (kodKell) await beallitoKodProbal(beallitoKod, true).catch(() => undefined)
     await mfaUjraellenorzes()
   }
 
@@ -66,16 +98,36 @@ export function Ketlepcsos({ beallitas }: { beallitas: boolean }) {
     </Field>
   )
 
+  const kodUrlap = (
+    <form onSubmit={kodEllenoriz} data-beallito-kod>
+      <p className="mb-3 text-sm text-[var(--color-text-muted)]">
+        {csakKod
+          ? 'A fiókja használatához a fő irodától kapott beállító kód is kell. Ha még nincs, kérje el tőlük (személyesen vagy telefonon).'
+          : 'A biztonság kedvéért a beállításhoz a fő irodától kapott, egyszer használható beállító kód is kell. Ha még nincs, kérje el tőlük (személyesen vagy telefonon).'}
+      </p>
+      <Field label="Beállító kód (8 számjegy)">
+        <Input inputMode="numeric" autoComplete="off" placeholder="1234-5678" value={beallitoKod} onChange={(e) => setBeallitoKod(kodFormazas(e.target.value))} autoFocus required />
+      </Field>
+      <Button type="submit" className="w-full" disabled={folyamatban || beallitoKod.replace(/\D/g, '').length !== 8}>
+        {csakKod ? 'Kód beváltása és belépés' : 'Tovább'}
+      </Button>
+    </form>
+  )
+
+  const kodLepes = csakKod || (beallitas && kodKell === true && !kodRendben)
+
   return (
-    <AuthLayout title={beallitas ? 'Kétlépcsős azonosítás beállítása' : 'Kétlépcsős azonosítás'}>
+    <AuthLayout title={csakKod ? 'Beállító kód' : beallitas ? 'Kétlépcsős azonosítás beállítása' : 'Kétlépcsős azonosítás'}>
       {beallitas && (
         <p className="mb-3 text-sm text-[var(--color-text-muted)]">
           A belépéshez a jelszó mellett egy telefonos hitelesítő alkalmazás (pl. Google Authenticator, Microsoft Authenticator) kódja is kell. Ez
           mindenkinek kötelező, egyszer kell beállítani.
         </p>
       )}
-      {beallitas && !uj ? (
-        <Button type="button" className="w-full" disabled={folyamatban} onClick={() => void qrKeres()}>
+      {kodLepes ? (
+        kodUrlap
+      ) : beallitas && !uj ? (
+        <Button type="button" className="w-full" disabled={folyamatban || kodKell === null} onClick={() => void qrKeres()}>
           QR-kód kérése
         </Button>
       ) : (
@@ -101,7 +153,7 @@ export function Ketlepcsos({ beallitas }: { beallitas: boolean }) {
           {hiba}
         </p>
       )}
-      {!beallitas && (
+      {!beallitas && !csakKod && (
         <p className="mt-3 text-xs text-[var(--color-text-muted)]">
           Elveszett a telefonja? Szóljon az üzemeltetőnek: ő törölheti a régi beállítást, és belépéskor újra beállíthatja.
         </p>

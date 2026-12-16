@@ -13,7 +13,7 @@ jobs:
     # Az adatbázis-tesztek (tests/db) a valódi supabase/schema.sql-t futtatják egy PostgreSQL-en.
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres:16  # Docker Hub tükör nélkül: a futtatók névtelen letöltését elutasítja
         env:
           POSTGRES_PASSWORD: postgres
         ports:

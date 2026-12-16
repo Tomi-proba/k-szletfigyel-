@@ -7,7 +7,7 @@ import path from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import { kozosAlias } from './vite.config.ts'
+import { kozosAlias, kulcsOr } from './vite.config.ts'
 import { szukit } from './keret-css.ts'
 
 const kozos: Record<string, string> = {
@@ -33,7 +33,7 @@ const cssSzukites: Plugin = {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), cssSzukites],
+  plugins: [react(), tailwindcss(), kulcsOr, cssSzukites],
   resolve: { alias: Object.fromEntries(Object.entries(kozosAlias).filter(([k]) => k !== '@aweboldal/felulet')) },
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   publicDir: false,

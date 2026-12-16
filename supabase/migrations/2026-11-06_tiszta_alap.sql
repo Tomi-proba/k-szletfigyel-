@@ -2791,3 +2791,49 @@ where not exists (select 1 from auth.mfa_factors f where f.user_id = m.user_id a
   and exists (select 1 from public.company_members o where o.company_id = m.company_id and o.user_id <> m.user_id and o.created_at < m.created_at)
 on conflict (user_id) do nothing;
 -- F42 vége
+
+-- ======================================================================================================================
+-- F43 – az integracio séma védelmi rétege (biztonsági átnézés, 2026-12).
+-- A sémát az integrációs szolgáltatás (integracio/, KESZLET_DATABASE_URL) a `postgres` szereppel éri el: az a táblák
+-- tulajdonosa és BYPASSRLS, a táblákba író triggerek és RPC-k pedig SECURITY DEFINER függvények a `postgres` tulajdonában.
+-- Ezért RLS minden táblán, policy NÉLKÜL (mindenki mást kizár), FORCE nélkül (az a tulajdonost is kizárná). Mellé a
+-- jogok kifejezett visszavonása, hogy egy véletlen GRANT vagy a séma kitétele (Data API → Exposed schemas) se nyisson rést.
+do $$
+declare
+  t text;
+begin
+  for t in select tablename from pg_tables where schemaname = 'integracio' loop
+    execute format('alter table integracio.%I enable row level security', t);
+  end loop;
+end;
+$$;
+
+revoke all on schema integracio from public, anon, authenticated, service_role;
+revoke all on all tables in schema integracio from public, anon, authenticated, service_role;
+revoke all on all sequences in schema integracio from public, anon, authenticated, service_role;
+alter default privileges for role postgres in schema integracio revoke all on tables from public, anon, authenticated, service_role;
+alter default privileges for role postgres in schema integracio revoke all on sequences from public, anon, authenticated, service_role;
+-- F43 vége
+
+-- ======================================================================================================================
+-- F44 – jogosultság-rendrakás (biztonsági átnézés, 2026-12). Csak jogokat vesz el, a működés nem változik.
+-- A portal_jelzes_jti-t csak SECURITY DEFINER függvények használják (RLS policy nélkül: szándékos); a táblajogokat is
+-- elvesszük, hogy egy véletlen policy se nyithassa ki.
+revoke all on table public.portal_jelzes_jti from anon, authenticated;
+
+-- Bejelentkezés nélkül értelmetlen hívások: anon ne érje el őket RPC-n. A handle_new_user trigger-függvény (a trigger
+-- tüzeléséhez nem kell EXECUTE jog). A policy-k segédfüggvényeit (my_role, my_company_id, ketlepcsos_rendben …)
+-- szándékosan nem bántjuk: anontól elvéve a lekérdezések üres eredmény helyett hibát adnának.
+revoke execute on function public.handle_new_user() from public, anon, authenticated;
+revoke execute on function public.update_member_name(uuid, text) from public, anon;
+revoke execute on function public.update_my_name(text) from public, anon;
+grant execute on function public.update_member_name(uuid, text) to authenticated;
+grant execute on function public.update_my_name(text) to authenticated;
+
+-- Rögzített search_path (a viselkedés nem változik).
+alter function public.prevent_self_admin_promotion() set search_path = public;
+alter function public.verzio_ellenorzes() set search_path = public;
+alter function public.napi_zaras_raktaros_vedelem() set search_path = public;
+alter function public.termek_keszletmezo_vedelem() set search_path = public;
+alter function integracio.hatalyos(public.movements) set search_path = public, integracio;
+-- F44 vége

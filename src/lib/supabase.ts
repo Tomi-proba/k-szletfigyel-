@@ -9,6 +9,7 @@
 // breaks the existing app for anyone who hasn't set up Supabase yet.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { asztali } from './asztali'
+import { titkosKulcs } from './titkosKulcs'
 
 // Az asztali programban a szerver címe a felhasználó mappájában lévő beállítófájlból jön
 // (keszletfigyelo-beallitas.json), nem a telepítőbe fordítva: így a szolgáltató cseréje nem igényel új
@@ -18,7 +19,10 @@ const beallitottUrl = (asztali?.beallitas.supabaseUrl || import.meta.env.VITE_SU
 const supabaseUrl = beallitottUrl === 'sajat-cim' && typeof window !== 'undefined' ? window.location.origin : beallitottUrl
 const supabaseAnonKey = (asztali?.beallitas.supabaseAnonKey || import.meta.env.VITE_SUPABASE_ANON_KEY) as string | undefined
 
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey)
+// Titkos kulccsal (service_role / sb_secret_) nem kapcsolódunk: az megkerülné a jogosultsági szabályokat.
+const titkos = titkosKulcs(supabaseAnonKey)
+if (titkos) console.error('A beállított Supabase-kulcs titkos kulcs; a böngészőbe csak a nyilvános (anon) kulcs kerülhet.')
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey && !titkos)
 
 // PKCE flow delivers the password-recovery token as a "?code=" query
 // param, which sits BEFORE the "#" in the URL - the app's own HashRouter
